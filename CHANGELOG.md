@@ -5,6 +5,12 @@
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며,
 버전은 [유의적 버전(SemVer)](https://semver.org/lang/ko/)을 따른다.
 
+## [0.26.0] - 2026-11-28
+
+### Added
+
+- **Finder에서 mermark로 열 수 있다**: 마크다운(.md)은 Finder에서 mermark를 기본 앱으로 지정할 수 있고, 이미지·PDF·EPUB·엑셀/CSV·워드·HWP·SQLite·HTML·코드·텍스트 파일은 "다음으로 열기" 목록에 mermark가 나온다(기본 앱은 그대로). 더블클릭이나 Dock에 끌어다 놓아도 열린다. 앱이 꺼져 있으면 켜면서, 켜져 있으면 그 창에서 연다.
+
 ## [0.25.3] - 2026-11-14
 
 ### Changed
