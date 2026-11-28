@@ -36,7 +36,182 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "fileAssociations": [
+      {
+        "ext": [
+          "md"
+        ],
+        "name": "Markdown Document",
+        "description": "Markdown document",
+        "role": "Editor",
+        "rank": "Default"
+      },
+      {
+        "ext": [
+          "txt"
+        ],
+        "name": "Text Document",
+        "description": "Plain text document",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "ts",
+          "mts",
+          "cts",
+          "tsx",
+          "js",
+          "mjs",
+          "cjs",
+          "jsx",
+          "py",
+          "pyw",
+          "rs",
+          "go",
+          "java",
+          "kt",
+          "kts",
+          "swift",
+          "c",
+          "h",
+          "cpp",
+          "cc",
+          "cxx",
+          "hpp",
+          "hh",
+          "hxx",
+          "cs",
+          "rb",
+          "php",
+          "sh",
+          "bash",
+          "zsh",
+          "sql",
+          "json",
+          "jsonc",
+          "yaml",
+          "yml",
+          "toml",
+          "ini",
+          "conf",
+          "cfg",
+          "xml",
+          "xsd",
+          "xsl",
+          "plist",
+          "vue",
+          "svelte",
+          "css",
+          "scss",
+          "less",
+          "lua",
+          "r",
+          "pl",
+          "pm",
+          "dart",
+          "dockerfile",
+          "makefile",
+          "mk",
+          "diff",
+          "patch",
+          "graphql",
+          "gql",
+          "gradle"
+        ],
+        "name": "Source Code",
+        "description": "Source code file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "webp",
+          "svg",
+          "bmp",
+          "avif"
+        ],
+        "name": "Image",
+        "description": "Image file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF Document",
+        "description": "PDF document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "xlsx",
+          "xls",
+          "csv"
+        ],
+        "name": "Spreadsheet",
+        "description": "Spreadsheet or CSV file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "docx"
+        ],
+        "name": "Word Document",
+        "description": "Word document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "HTML Document",
+        "description": "HTML document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "epub"
+        ],
+        "name": "EPUB Book",
+        "description": "EPUB e-book",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "hwp",
+          "hwpx"
+        ],
+        "name": "HWP Document",
+        "description": "Hangul word processor document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "sqlite",
+          "db",
+          "sqlite3",
+          "db3"
+        ],
+        "name": "SQLite Database",
+        "description": "SQLite database file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
   },
   "plugins": {
     "updater": {

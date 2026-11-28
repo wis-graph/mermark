@@ -49,6 +49,8 @@ serde = { version = "1", features = ["derive"] }
 getrandom = "0.3"
 serde_json = "1"
 urlencoding = "2"
+# `RunEvent::Opened` hands us `url::Url`s; already in the graph via tauri.
+url = "2"
 # Single-file fs watcher for auto-reload. We use `notify` directly (not
 # tauri-plugin-fs) so the watch surface stays exactly one open file with no
 # extra `fs:` capability scope — see watcher.rs and 01_architect_design.md.

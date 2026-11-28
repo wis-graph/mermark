@@ -2718,6 +2718,7 @@ dependencies = [
  "tokio",
  "tower 0.4.13",
  "unicode-normalization",
+ "url",
  "urlencoding",
  "zip 8.6.0",
 ]

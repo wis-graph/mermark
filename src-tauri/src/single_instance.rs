@@ -442,6 +442,99 @@ pub fn route_secondary_invocation(app: &tauri::AppHandle, argv: &[String], cwd: 
     apply_actions(app.clone(), actions);
 }
 
+/// Pure query: the openable local file paths among the URLs macOS hands the
+/// app through its Apple Event (`RunEvent::Opened`) — Finder double-click,
+/// "다음으로 열기", dropping a file on the Dock icon. Non-`file://` URLs are
+/// dropped (a custom-scheme URL is not a document), percent-escapes are
+/// decoded by `Url::to_file_path`, and anything that is not an existing
+/// regular file (directories, vanished files) is dropped, because the CLI path
+/// rejects those too (`cli::CliError::IsDirectory`/`NotFound`). Order is
+/// preserved so a multi-file open is queued in the order Finder listed it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn openable_files_from_urls(urls: &[url::Url]) -> Vec<PathBuf> {
+    urls.iter()
+        .filter(|u| u.scheme() == "file")
+        .filter_map(|u| u.to_file_path().ok())
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+/// Opens the OS delivered *before* the startup window exists. On a cold start
+/// from Finder, macOS dispatches the open-documents Apple Event first and only
+/// then lets `.setup` run (tao's `did_finish_launching` fires inside that
+/// handler) — so `RunEvent::Opened` arrives with NO window yet. Routing it
+/// right then would make the broker see "no live window" and `SpawnMain`, and
+/// `.setup` would then die building a second `main` ("a webview with label
+/// `main` already exists"). So until startup finishes the paths are only
+/// buffered; `.setup` calls `finish_startup` once `main` exists and routes them.
+/// `Some` = still starting up (buffering), `None` = startup done (route live).
+pub struct StartupOpens(Mutex<Option<Vec<PathBuf>>>);
+
+impl Default for StartupOpens {
+    fn default() -> Self {
+        StartupOpens(Mutex::new(Some(Vec::new())))
+    }
+}
+
+impl StartupOpens {
+    /// Paths to route right now: all of `paths` once startup is done, none
+    /// while still starting up (they are buffered for `finish_startup`).
+    fn buffer_until_started(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        match self.0.lock().unwrap().as_mut() {
+            Some(buffered) => {
+                buffered.extend(paths);
+                Vec::new()
+            }
+            None => paths,
+        }
+    }
+
+    /// Mark startup done and hand back everything buffered, in arrival order.
+    fn finish_startup(&self) -> Vec<PathBuf> {
+        self.0.lock().unwrap().take().unwrap_or_default()
+    }
+}
+
+/// Queue `paths` into the routing broker, in order — the same `enqueue_open`
+/// a second-process `mermark <file>` goes through.
+fn enqueue_paths(app: &tauri::AppHandle, paths: Vec<PathBuf>) {
+    for path in paths {
+        let live: HashSet<String> = app.webview_windows().keys().cloned().collect();
+        let state = app.state::<RoutingState>();
+        let actions = with_routing_trace(&state, "os-opened", None, |routing| routing.enqueue_open(path, &live));
+        apply_actions(app.clone(), actions);
+    }
+}
+
+/// Route files the OS asked us to open (macOS `RunEvent::Opened`) through the
+/// SAME broker a second-process `mermark <file>` uses: `enqueue_open` queues
+/// per recipient until that window's `register_window_ready`, then delivers
+/// `cli-open-request` recipient-scoped and waits for
+/// `acknowledge_open_request`. The queue is FIFO and one-in-flight, so several
+/// files open in order (the last one ends up shown). During a cold start the
+/// paths wait in `StartupOpens` (see there) and are enqueued by
+/// `finish_startup_opens` after `.setup` built `main`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn route_opened_urls(app: &tauri::AppHandle, urls: &[url::Url]) {
+    let paths = openable_files_from_urls(urls);
+    qa_trace!(
+        "os-opened",
+        serde_json::json!({
+            "urls": urls.iter().map(|u| u.as_str()).collect::<Vec<_>>(),
+            "files": paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+        })
+    );
+    let now = app.state::<StartupOpens>().buffer_until_started(paths);
+    enqueue_paths(app, now);
+}
+
+/// Called at the end of `.setup`, once the startup `main` window exists: flush
+/// any OS opens that arrived before it. Command (effects only).
+pub fn finish_startup_opens(app: &tauri::AppHandle) {
+    let buffered = app.state::<StartupOpens>().finish_startup();
+    enqueue_paths(app, buffered);
+}
+
 /// Payload shape for the `"cli-open-request"` event — the frontend contract
 /// (`_workspace/01_architect_todo2_design.md` §분기3): `{ id, path }`.
 #[derive(Clone, serde::Serialize)]
@@ -935,5 +1028,67 @@ mod tests {
             &cwd,
         );
         assert!(decision.is_none());
+    }
+
+    // --- OS "open file" Apple Event (RunEvent::Opened) → paths ---
+
+    fn opened_scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mermark_opened_{}_{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn opened_urls_become_existing_file_paths_in_order() {
+        let dir = opened_scratch("order");
+        let (a, b) = (dir.join("a.md"), dir.join("b.pdf"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let urls = [url::Url::from_file_path(&a).unwrap(), url::Url::from_file_path(&b).unwrap()];
+        assert_eq!(openable_files_from_urls(&urls), vec![a, b]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opened_urls_decode_percent_escapes() {
+        let dir = opened_scratch("pct");
+        let f = dir.join("한글 문서.md");
+        std::fs::write(&f, "x").unwrap();
+        let url = url::Url::from_file_path(&f).unwrap();
+        assert!(url.as_str().contains('%'), "fixture must be percent-encoded: {url}");
+        assert_eq!(openable_files_from_urls(&[url]), vec![f]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opened_urls_drop_non_file_schemes_directories_and_missing_files() {
+        let dir = opened_scratch("filter");
+        let real = dir.join("real.md");
+        std::fs::write(&real, "x").unwrap();
+        let urls = [
+            url::Url::parse("https://example.com/a.md").unwrap(),
+            url::Url::parse("mermark://open/a.md").unwrap(),
+            url::Url::from_directory_path(&dir).unwrap(),
+            url::Url::from_file_path(dir.join("gone.md")).unwrap(),
+            url::Url::from_file_path(&real).unwrap(),
+        ];
+        assert_eq!(openable_files_from_urls(&urls), vec![real]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opened_urls_empty_yields_nothing() {
+        assert!(openable_files_from_urls(&[]).is_empty());
+    }
+
+    #[test]
+    fn startup_opens_buffer_until_finished_then_pass_through() {
+        let opens = StartupOpens::default();
+        assert!(opens.buffer_until_started(vec!["/a.md".into()]).is_empty());
+        assert!(opens.buffer_until_started(vec!["/b.pdf".into()]).is_empty());
+        assert_eq!(opens.finish_startup(), vec![PathBuf::from("/a.md"), PathBuf::from("/b.pdf")]);
+        // After startup, opens route immediately and nothing is left buffered.
+        assert_eq!(opens.buffer_until_started(vec!["/c.md".into()]), vec![PathBuf::from("/c.md")]);
+        assert!(opens.finish_startup().is_empty());
     }
 }

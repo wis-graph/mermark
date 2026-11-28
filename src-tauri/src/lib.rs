@@ -429,6 +429,7 @@ pub fn run() {
         // (recency/readiness/queues) plus the window-lifecycle hook that
         // feeds it — see `single_instance.rs` module doc.
         .manage(single_instance::RoutingState::default())
+        .manage(single_instance::StartupOpens::default())
         .manage(cli_control::CliControlState::default())
         .on_window_event(single_instance::track_window_event)
         .invoke_handler(tauri::generate_handler![
@@ -617,6 +618,8 @@ pub fn run() {
                 None => builder.inner_size(DEFAULT_WINDOW.0, DEFAULT_WINDOW.1),
             };
             builder.build()?;
+            // Files Finder handed us before this window existed (cold start).
+            single_instance::finish_startup_opens(app.handle());
             Ok(())
         })
         .build(context)
@@ -642,6 +645,12 @@ pub fn run() {
             // no window (and therefore no `remote_ssh_connect` call) has
             // existed yet at any of those points. This hook does not cover
             // them because there is nothing on those paths for it to cover.
+            // Finder / Dock / "다음으로 열기" deliver files as an Apple Event,
+            // never argv (macOS only — the variant doesn't exist elsewhere).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                single_instance::route_opened_urls(app_handle, urls);
+            }
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 let state = app_handle.state::<remote_ssh::SshTunnels>();

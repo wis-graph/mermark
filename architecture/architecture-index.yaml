@@ -1,0 +1,475 @@
+# generated_by: architecture-auditor
+# baseline_commit: 9db18ce
+# updated_at: 2026-11-20
+# status: draft
+# 조회용 데이터. 산문 금지. 경로는 repo 루트 기준.
+
+meta:
+  baseline_commit: 9db18ce
+  updated_at: 2026-11-20
+  status: draft
+  stack: [typescript, vite, codemirror6, lezer, rust, tauri2, axum, tokio, rusqlite, notify, vitest, jsdom]
+  apps:
+    - name: frontend
+      root: src
+      entry: src/main.ts            # index.html -> main.ts -> boot()
+    - name: backend
+      root: src-tauri/src
+      entry: src-tauri/src/main.rs  # -> src-tauri/src/lib.rs run()
+    - name: browser-mock
+      root: src/mocks
+      entry: src/mocks/tauri-core.ts   # vite --mode browser 에서 @tauri-apps/* 별칭
+  test_gates:
+    vitest: tests/                 # 177 파일, it() 2735건 + src/ 아래 colocated 테스트 6건
+    cargo: src-tauri/src           # #[test] 489건 (모듈 내장) + src-tauri/tests/isolated_launch.rs
+    golden: scripts/viewer-golden.mjs
+    automated_in_release: false    # scripts/release.sh 는 release:build(typecheck+build)만 실행 — D-014
+
+domains:
+  document:
+    purpose: [문서 열기 트랜잭션, 자동 저장, 충돌 가드, 외부 변경 감시, 복구, 내비게이션 히스토리, 세션 스크롤·커서 복원]
+    canonical_names:
+      DocumentSession: [Session]
+      FileHost: [FileBackend]
+    entrypoints:
+      - src/main.ts                       # onFileChanged/onFileUnavailable 구독, cli-open-request 리스너
+      - src/document/file-watch.ts        # Tauri file-changed / file-unavailable listen
+    core:
+      - src/document/session.ts           # runTransition, openDocument, openFromPanel, closeActiveTab, navigateHistory
+      - src/editor.ts                     # mountEditor + save/overwriteOnDisk (write_file 직접 invoke)
+      - src/document/file-host.ts         # 볼트 종류별 읽기 백엔드 (local/remote)
+      - src/document/conflict/conflict-recovery.ts
+      - src/document/conflict/conflict-modal.ts
+      - src/document/recovery-modal.ts
+      - src/document/history/nav-history.ts
+      - src/document/path.ts
+    backend:
+      - src-tauri/src/commands.rs         # #[tauri::command] 어댑터 (read_file/write_file/watch_file)
+      - src-tauri/src/fs/file_io.rs       # write_file_with_state: temp+rename, CONFLICT/MISSING
+      - src-tauri/src/watcher.rs          # 단일 감시 슬롯, self-write 억제, emit file-changed
+    data:
+      localStorage: ["mermark.session.*"]
+      disk: ["<file>.mermark-tmp.N", "<file>.mermark-recovered"]
+    events:
+      emits: []
+      consumes: [file-changed, file-unavailable, cli-open-request]
+    depends_on: [workspace-vault, markdown-editor, settings-theme]
+    common_changes:
+      change_open_transaction:
+        files: [src/document/session.ts, tests/document-transactions.test.ts]
+        evidence: "2026-09-26 이후 src/document/session.ts 12커밋 중 6회 동시 변경"
+      change_main_wiring:
+        files: [src/main.ts, tests/main-wiring.test.ts]
+        evidence: "12개월 src/main.ts 135커밋, tests/main-wiring.test.ts와 40회 동시 변경(테스트 기준 87%)"
+    canonical_rules:
+      run_open_transaction:
+        owner: src/document/session.ts#runTransition
+        proposed_name: null
+        signals: ["beginLifecycleRequest(", "requestId !== lifecycleRequest"]
+        provenance: AI 추정
+        debt: null
+      decide_reload_or_in_place_open:
+        owner: src/document/session.ts#openFromPanel
+        proposed_name: null
+        signals: ["createDocumentReloadUrl("]
+        provenance: AI 추정
+        debt: null
+      guard_write_against_external_change:
+        owner: src-tauri/src/fs/file_io.rs#write_file_with_state
+        proposed_name: null
+        signals: ["\"CONFLICT:", "startsWith(\"CONFLICT"]
+        provenance: AI 추정
+        debt: D-003
+    tests: good
+    known_debts: [D-001, D-004, D-005, D-007]
+    confidence: HIGH
+
+  workspace-vault:
+    purpose: [볼트 등록·해제(영구·전역·원격), 현재 볼트 선택, 볼트별 탭, 문서→볼트 라우팅, 레거시 마이그레이션]
+    canonical_names:
+      Vault: [Favorite, Bookmark]
+      persistenceKind: [vaultKind]
+    entrypoints:
+      - src/workspace/workspace-sidebar.ts
+      - src/workspace/remote-vault-dialog.ts
+      - src/workspace/cli-routing.ts
+    core:
+      - src/workspace/workspace-state.ts  # WorkspaceStore (localStorage mermark.workspaceState)
+      - src/workspace/vault-selection.ts  # routedVault 셀, routeDocumentPath
+      - src/workspace/vault-routing.ts    # 순수 정책 함수 모음
+      - src/workspace/vault-tabs.ts
+      - src/workspace/folder-vault-bookmark.ts
+      - src/document/document-vault.ts    # isRemoteVault, documentVault Facet
+    data:
+      localStorage: ["mermark.workspaceState", "mermark.vaultTabs.*", "mermark.vaultCollapsed.*"]
+    events:
+      emits: []
+      consumes: []
+    depends_on: [document]
+    common_changes:
+      change_vault_open_routing:
+        files: [src/document/session.ts, src/main.ts, src/workspace/vault-selection.ts, src/workspace/vault-routing.ts]
+        evidence: "정적 호출 체인 src/document/session.ts:422/572/773 + src/main.ts:731-1209; bcd4e5a"
+    canonical_rules:
+      resolve_document_vault:
+        owner: null
+        proposed_name: resolveDocumentVault
+        signals: ["currentVault() ?? workspaceStore.getGlobalVault()", "routeDocumentPath(", "resolveTargetVault("]
+        provenance: AI 추정
+        debt: D-001
+      lock_vault_root:
+        owner: src/workspace/vault-routing.ts#isVaultRootLocked
+        proposed_name: null
+        signals: ["isRootLocked"]
+        provenance: AI 추정
+        debt: null
+      tab_persistence_scope:
+        owner: src/workspace/vault-routing.ts#tabScopeForVault
+        proposed_name: null
+        signals: ["scope === \"session\""]
+        provenance: AI 추정
+        debt: null
+      path_within_root:
+        owner: null
+        proposed_name: isPathWithinRoot
+        signals: ["startsWith(vaultRoot)", "starts_with(&root", "starts_with(root_canon", "isPathInsideRoot("]
+        provenance: AI 추정
+        debt: D-009
+    tests: good
+    known_debts: [D-001, D-007, D-009]
+    confidence: HIGH
+
+  markdown-editor:
+    purpose: [CodeMirror6 라이브 프리뷰, 피처 레지스트리, 위젯(mermaid/math/table/code), 위키링크·각주·임베드, 이미지 첨부]
+    canonical_names:
+      LivePreviewFeature: [Plugin]
+    entrypoints:
+      - src/editor.ts                     # mountEditor
+      - src/markdown/live-preview/index.ts
+    core:
+      - src/markdown/live-preview/core.ts           # refreshBlocks, modeFacet, block StateField
+      - src/markdown/live-preview/feature-registry.ts
+      - src/markdown/parser.ts
+      - src/markdown/inline-render.ts
+      - src/markdown/mermaid-widget.ts
+      - src/markdown/wikilink.ts
+      - src/markdown/local-doc-link.ts
+      - src/markdown/image.ts
+      - src/markdown/embed.ts
+      - src/markdown/attach-image.ts
+      - src/markdown/code-highlight.ts
+    backend:
+      - src-tauri/src/fs/link_targets.rs
+      - src-tauri/src/fs/image_resolve.rs
+      - src-tauri/src/attachment_import.rs
+      - src-tauri/src/bundle.rs
+    events:
+      emits: [mermaid-open-fullscreen, mermaid-rendered]   # DOM CustomEvent
+      consumes: []
+    depends_on: [document, workspace-vault, settings-theme, viewers]
+    canonical_rules:
+      is_host_fetched_embed:
+        owner: src/markdown/image.ts#isHostFetchedEmbed
+        proposed_name: null
+        signals: ["loadRemoteEmbed(", "loadRemoteVideo("]
+        provenance: AI 추정
+        debt: D-010
+      is_image_extension:
+        owner: null
+        proposed_name: isImageExtension
+        signals: ["png|jpe?g|gif|webp|svg|avif|bmp", "\"gif\" | \"webp\""]
+        provenance: AI 추정
+        debt: D-003
+    tests: good
+    known_debts: [D-003, D-010, D-013]
+    confidence: HIGH
+
+  viewers:
+    purpose: [비-마크다운 파일 뷰어(image/pdf/docx/xlsx/html/code/epub/hwp/sqlite), 뷰어 셸·줌, 로컬/원격 바이트 읽기]
+    canonical_names:
+      Viewer: [Previewer]
+    entrypoints:
+      - src/extensions/index.ts           # activateExtensions — 공개 API 경유 등록
+      - src/chrome/viewer/registry.ts     # registerViewer / viewerFor
+    core:
+      - src/chrome/viewer/shell.ts
+      - src/chrome/viewer/file-bytes.ts   # readLocalFileBytes / readRemoteFileBytes
+      - src/chrome/viewer/image-viewer.ts
+      - src/chrome/viewer/epub-viewer.ts
+      - src/chrome/viewer/hwp-viewer.ts
+      - src/chrome/viewer/sqlite-viewer.ts
+      - src/extensions/pdf-viewer/index.ts
+      - src/extensions/html-viewer/index.ts
+      - src/extensions/code-viewer/index.ts
+    backend:
+      - src-tauri/src/htmlview.rs
+      - src-tauri/src/epubview.rs
+      - src-tauri/src/hwp.rs
+      - src-tauri/src/sqlite.rs
+      - src-tauri/src/crypto_token.rs
+    depends_on: [workspace-vault, settings-theme]
+    canonical_rules:
+      viewer_supports_remote:
+        owner: src/chrome/viewer/registry.ts#viewerSupportsRemote
+        proposed_name: null
+        signals: ["typeof v.openRemote", "REMOTE_UNSUPPORTED_EXTENSIONS"]
+        provenance: AI 추정
+        debt: null
+    tests: good
+    known_debts: [D-010, D-013]
+    confidence: HIGH
+
+  file-navigation:
+    purpose: [파일 탐색기, 파일 찾기(⌘⇧F), 아웃라인, 최근 문서, 드라이브 목록, 사이드바 패널 레지스트리]
+    entrypoints:
+      - src/sidebar/registry.ts
+      - src/sidebar/explorer/explorer-panel.ts
+      - src/sidebar/search/search-panel.ts
+      - src/sidebar/outline/outline-panel.ts
+      - src/sidebar/recent/recent-panel.ts
+    core:
+      - src/sidebar/explorer/file-icons.ts
+      - src/sidebar/explorer/open-files-view.ts
+      - src/sidebar/search/fuzzy.ts
+    backend:
+      - src-tauri/src/fs/listing.rs       # list_dir, list_files_recursive, is_mermark_artifact
+      - src-tauri/src/fs/drives.rs
+    depends_on: [workspace-vault, document]
+    common_changes:
+      change_explorer:
+        files: [src/sidebar/explorer/explorer-panel.ts, tests/explorer-panel.test.ts, docs/FEATURES.md]
+        evidence: "12개월 src/sidebar/explorer/explorer-panel.ts 25커밋 중 17회 테스트 동시 변경(68%)"
+    canonical_rules:
+      is_mermark_artifact:
+        owner: src-tauri/src/fs/listing.rs#is_mermark_artifact
+        proposed_name: null
+        signals: [".mermark-tmp.", ".mermark-recovered"]
+        provenance: AI 추정
+        debt: D-003
+      is_editable_text_file:
+        owner: src/sidebar/explorer/file-icons.ts#isEditableTextFile
+        proposed_name: null
+        signals: ["EDITABLE_TEXT_EXTENSIONS", "is_editor_text_ext"]
+        provenance: AI 추정
+        debt: D-003
+    tests: good
+    known_debts: [D-003, D-009]
+    confidence: HIGH
+
+  remote:
+    purpose: [원격 볼트 클라이언트(페어링·SSH 터널·읽기 전용 조회), 원격 공유 호스트(HTTP 서버·페어링 코드·기기 관리)]
+    canonical_names:
+      RemoteVault: [SharedVault]
+    entrypoints:
+      - src/workspace/remote-vault-dialog.ts      # remote_ssh_connect, remote_pair
+      - src/settings/remote-share-panel.ts         # 호스트 공유 제어 UI, listen remote-share-changed
+      - src/settings/remote-share-ipc.ts
+      - src-tauri/src/remote_host.rs               # axum 라우트 표 get_routes()
+    core:
+      - src/document/file-host.ts                  # remoteFileHost, classifyRemoteError, ensureSshTunnel
+      - src/markdown/remote-image.ts
+      - src/markdown/remote-video.ts
+      - src/document/remote-host-field.ts
+      - src/document/share-port-rules.ts
+      - src/settings/remote-share-port.ts
+    backend:
+      - src-tauri/src/remote_client.rs
+      - src-tauri/src/remote_ssh.rs
+      - src-tauri/src/remote_token.rs
+      - src-tauri/src/remote_share.rs
+    events:
+      emits: [remote-share-changed]
+      consumes: [cli-share-request]
+    external: [ssh, tailscale]
+    depends_on: [workspace-vault, document]
+    canonical_rules:
+      classify_remote_error:
+        owner: src/document/file-host.ts#classifyRemoteError
+        proposed_name: null
+        signals: ["startsWith(\"REMOTE:", "SSH_TUNNEL_"]
+        provenance: AI 추정
+        debt: D-003
+    tests: good
+    known_debts: [D-003, D-008, D-010]
+    confidence: MEDIUM     # 소스가 settings/·document/·workspace/·markdown/에 흩어져 있음
+
+  settings-theme:
+    purpose: [설정 SSOT(Setting store + sink), 설정 모달, 테마 프리셋·JSON 토큰·비주얼 에디터, 키바인딩, 업데이트·버전]
+    canonical_names:
+      Setting: [Preference, Option]
+    entrypoints:
+      - src/settings/panel/modal.ts
+      - src/settings/boot-sinks.ts
+    core:
+      - src/settings/store.ts             # defineSetting
+      - src/settings/registry.ts          # registerSetting
+      - src/settings/app.ts               # 설정 정의 표 (registerSetting/defineSetting 36회 참조)
+      - src/settings/sinks.ts
+      - src/settings/theme-schema.ts
+      - src/theme.ts
+      - src/styles.css
+    data:
+      localStorage: ["mermark.theme", "mermark.themeJson", "mermark.* (설정별 key)"]
+    depends_on: []
+    common_changes:
+      change_typography_setting:
+        files: [src/settings/app.ts, src/styles.css, tests/settings-app.test.ts, docs/FEATURES.md]
+        evidence: "2026-09-26 이후 src/settings/app.ts 6커밋 전부 src/styles.css, tests/settings-app.test.ts 동시 변경"
+    canonical_rules:
+      sync_theme_json_to_preset:
+        owner: src/settings/app.ts#syncJsonToPreset
+        proposed_name: null
+        signals: ["themeJsonSetting.set(builtInTheme("]
+        provenance: AI 추정
+        debt: D-006
+    tests: good
+    known_debts: [D-006]
+    confidence: HIGH
+
+  app-shell:
+    purpose: [조합 루트(boot), 타이틀바·상태바·웰컴, 단축키 레지스트리, 업데이트 흐름, 컨텍스트 메뉴·파일 액션]
+    entrypoints:
+      - src/main.ts
+      - src/shortcuts/registry.ts         # installDispatcher (window capture keydown 1개)
+    core:
+      - src/chrome/title-bar.ts
+      - src/chrome/status-bar/index.ts
+      - src/chrome/welcome/welcome-pane.ts
+      - src/chrome/context-menu.ts
+      - src/chrome/file-actions/registry.ts
+      - src/update/update-flow.ts         # installAndRelaunch + RelaunchGuard
+      - src/update/auto-install.ts
+    depends_on: [document, workspace-vault, file-navigation, viewers, settings-theme, markdown-editor]
+    canonical_rules:
+      commit_buffer_before_relaunch:
+        owner: src/update/update-flow.ts#installAndRelaunch
+        proposed_name: null
+        signals: ["relaunch()", "installAndRelaunch("]
+        provenance: AI 추정
+        debt: null
+    tests: good
+    known_debts: [D-004, D-005]
+    confidence: HIGH
+
+  native-host:
+    purpose: [Tauri 부팅·커맨드 등록·커스텀 스킴, CLI(인자·stdin·bundle·share), 단일 인스턴스 라우팅, 창 생성, 외부 앱 열기]
+    entrypoints:
+      - src-tauri/src/main.rs
+      - src-tauri/src/lib.rs              # run(): invoke_handler 52개, htmlview/epub 스킴 등록
+      - src-tauri/src/cli.rs
+    core:
+      - src-tauri/src/cli_control.rs
+      - src-tauri/src/single_instance.rs
+      - src-tauri/src/window.rs
+      - src-tauri/src/external_open.rs
+      - src-tauri/src/fs/paths.rs
+    events:
+      emits: [cli-open-request, cli-share-request]
+      consumes: []
+    depends_on: []
+    tests: good
+    known_debts: [D-012]
+    confidence: HIGH
+
+shared:
+  - path: src/api/index.ts
+    role: 확장(플러그인) 공개 표면 — extensions/는 이것만 import
+    debts: []
+  - path: src/pan-zoom.ts
+    role: CSS transform 팬/줌 primitive (mermaid·image·lightbox 공용)
+    debts: []
+  - path: src/icons.ts
+    role: SVG 아이콘 선언 모음
+    debts: []
+  - path: src/clipboard.ts
+    role: copy_to_clipboard 래퍼 (navigator.clipboard 금지)
+    debts: []
+  - path: src/mocks/tauri-core.ts
+    role: 브라우저 모드·골든용 IPC mock (56 case, 기본값 undefined+warn)
+    debts: [D-002, D-003]
+
+external_systems:
+  tauri_ipc:
+    adapter: null                          # 타입 있는 단일 IPC 클라이언트 없음
+    direct_callers:                        # @tauri-apps/api/core 직접 import (20파일 중 대표)
+      - src/main.ts
+      - src/editor.ts
+      - src/document/file-host.ts
+      - src/markdown/local-doc-link.ts
+      - src/chrome/viewer/epub-viewer.ts
+      - src/chrome/viewer/sqlite-viewer.ts
+      - src/chrome/viewer/hwp-viewer.ts
+      - src/settings/remote-share-ipc.ts
+    debt: D-002
+  github_updater:
+    adapter: src/update/update-flow.ts
+    direct_callers: []
+  remote_mermark_host:
+    adapter: src-tauri/src/remote_client.rs
+    direct_callers: []
+  ssh:
+    adapter: src-tauri/src/remote_ssh.rs
+    direct_callers: []
+  os_opener:
+    adapter: src-tauri/src/external_open.rs
+    direct_callers: []
+
+cross_cutting:
+  remote_host_authn:
+    mechanism: src-tauri/src/remote_host.rs#authorize
+    applied_at: src-tauri/src/remote_host.rs:731   # 핸들러마다 인라인 호출(731,752,865,910,935,957,971). 미들웨어 아님
+    must_cover: [src-tauri/src/remote_host.rs#get_routes]
+    exempt: [src-tauri/src/remote_host.rs#pair_handler]   # 페어링 코드 자체가 인증
+    inline_reimpl: []
+    provenance: AI 추정
+  remote_host_path_confinement:
+    mechanism: src-tauri/src/remote_host.rs#safe_path
+    applied_at: src-tauri/src/remote_host.rs:754
+    must_cover: [src-tauri/src/remote_host.rs#get_routes]
+    exempt: [src-tauri/src/remote_host.rs#vaults_handler]
+    inline_reimpl: []
+    provenance: AI 추정
+  atomic_conflict_aware_write:
+    mechanism: src-tauri/src/fs/file_io.rs#write_file_with_state
+    applied_at: src-tauri/src/commands.rs:38
+    must_cover: ["사용자 문서 쓰기 경로 전부"]
+    exempt: [src-tauri/src/attachment_import.rs]   # 자체 temp + no-replace hard_link
+    inline_reimpl: []
+    provenance: AI 추정
+  relaunch_durability:
+    mechanism: src/update/update-flow.ts#installAndRelaunch
+    applied_at: src/main.ts:1502                    # confirmDurable: session.commitBeforeSwitch
+    must_cover: [src/chrome/status-bar/update.ts, src/settings/panel/version-pane.ts, src/update/auto-install.ts]
+    exempt: []
+    inline_reimpl: []
+    provenance: AI 추정
+  global_shortcut_dispatch:
+    mechanism: src/shortcuts/registry.ts#installDispatcher
+    applied_at: src/shortcuts/registry.ts:186
+    must_cover: []
+    exempt: ["role=dialog / aria-modal 내부 포커스는 디스패처가 양보"]
+    inline_reimpl: [src/document/recovery-modal.ts, src/document/conflict/conflict-modal.ts, src/settings/panel/modal.ts, src/chrome/viewer/shell.ts, src/chrome/context-menu.ts]   # 각자 document capture keydown(Escape)
+    provenance: AI 추정
+  ipc_error_classification:
+    mechanism: null                                 # 문자열 접두사 프로토콜, 공용 코드 표 없음
+    applied_at: src/document/file-host.ts:55        # classifyRemoteError (REMOTE: 계열만)
+    must_cover: []
+    exempt: []
+    inline_reimpl: [src/editor.ts, src/chrome/viewer/file-bytes.ts, src/workspace/remote-vault-dialog.ts, src/settings/remote-share-port.ts, src/document/share-port-rules.ts, src/markdown/attach-image.ts]
+    provenance: AI 추정
+    debt: D-003
+  remote_readonly_guard:
+    mechanism: src/document/document-vault.ts#isRemoteVault      # 마운트 시 readOnly 결정
+    applied_at: src/editor.ts:124                                # 쓰기 메서드마다 `if (readOnly)` 7곳(124,144,201,219,267,286,297)
+    must_cover: [src/editor.ts]
+    exempt: []
+    inline_reimpl: []                                            # 한 파일 안 응집 — 부채 아님
+    provenance: AI 추정
+
+unmapped:
+  - path: src/qa/native-smoke-driver.ts
+    note: DEV 전용 QA 브리지(빌드 시 제거). 도메인 아님
+  - path: src-tauri/src/qa_trace.rs
+    note: QA 추적 로그. 도메인 아님
+  - path: src/text/numeric-cell.ts
+    note: 표·엑셀 공용 숫자 판정 1함수 (shared 후보)
