@@ -1880,3 +1880,53 @@ describe("explorer: right-click context menu on a file row (T4)", () => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 });
+
+describe("explorer: folder row context menu (볼트로 열기)", () => {
+  const cleanup = () => document.querySelectorAll('[role="menu"]').forEach((n) => n.remove());
+
+  it("폴더 우클릭은 '볼트로 열기'를 내고 선택하면 행 경로로 핸들러를 부른다", async () => {
+    const onOpenFolderAsVault = vi.fn();
+    const panel = await openPanel({
+      listDir: vi.fn(fakeTree()),
+      getBaseDir: () => "/root",
+      onOpenFile: vi.fn(),
+      onToggleVault: vi.fn(),
+      onOpenFolderAsVault,
+    });
+    const folder = panel.aside.querySelector(".explorer-dir") as HTMLElement;
+    folder.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    const items = [...document.querySelectorAll('[role="menuitem"]')] as HTMLElement[];
+    expect(items.map((e) => e.textContent)).toEqual(["볼트로 열기"]);
+    items[0].click();
+    expect(onOpenFolderAsVault).toHaveBeenCalledWith(folder.dataset.path);
+    cleanup();
+  });
+
+  it("canBookmarkFolders가 false면 메뉴가 없다", async () => {
+    const panel = await openPanel({
+      listDir: vi.fn(fakeTree()),
+      getBaseDir: () => "/root",
+      onOpenFile: vi.fn(),
+      onToggleVault: vi.fn(),
+      onOpenFolderAsVault: vi.fn(),
+      canBookmarkFolders: () => false,
+    });
+    (panel.aside.querySelector(".explorer-dir") as HTMLElement).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("`..` 행에는 메뉴가 없고 파일 행 메뉴는 그대로다", async () => {
+    const panel = await openPanel({
+      listDir: vi.fn(fakeTree()),
+      getBaseDir: () => "/root",
+      onOpenFile: vi.fn(),
+      onToggleVault: vi.fn(),
+      onOpenFolderAsVault: vi.fn(),
+    });
+    (panel.aside.querySelector(".explorer-up") as HTMLElement).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    (panel.aside.querySelector('.explorer-file[data-path="/root/a.md"]') as HTMLElement).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent)).toContain("기본 앱에서 열기");
+    cleanup();
+  });
+});

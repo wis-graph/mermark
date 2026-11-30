@@ -7,7 +7,7 @@ import { SIDEBAR_PEEK_ATTR, railModeOf, nextModeOnToggle, type RailMode } from "
 import { isImeComposing } from "../../shortcuts/keys";
 import { openContextMenu } from "../../chrome/context-menu";
 import type { FileAction } from "../../chrome/file-actions/registry";
-import { fileRowMenuEntries } from "./file-row-menu";
+import { fileRowMenuEntries, folderRowMenuEntries } from "./file-row-menu";
 import { createOpenFilesView, type ExplorerView, type OpenFilesHandlers } from "./open-files-view";
 
 /** Stable id linking the toggle button (aria-controls) to the aside it toggles. */
@@ -218,6 +218,11 @@ export interface ExplorerHandlers {
    *  owns canonicalization and persistence; this panel only reports the row's
    *  path. */
   onToggleVault?(root: string): void;
+  /** Folder-row context menu "볼트로 열기": register the folder as a vault if
+   *  needed and enter it (same transaction as clicking it in the workspace
+   *  sidebar). Gated like the bookmark toggle (`onToggleVault` present and
+   *  `canBookmarkFolders`). */
+  onOpenFolderAsVault?(root: string): void;
   /** Query used to render each folder toggle's current state. Local rows are
    *  resolved against the filesystem (symlink/alias identity, hence the
    *  Promise); remote rows are a lexical lookup by vault identity. */
@@ -294,6 +299,7 @@ export function createExplorerPanel({
   onOpen,
   onRootChange,
   onToggleVault,
+  onOpenFolderAsVault,
   isVaultRegistered,
   isRootLocked,
   canBookmarkFolders,
@@ -1263,12 +1269,24 @@ export function createExplorerPanel({
     openContextMenu({ x, y, items, returnFocusTo: item });
   };
 
+  /** Folder rows get the vault-entry menu only where the bookmark toggle is
+   *  allowed (`..`/drive rows are not `.explorer-dir`). Command (void). */
+  const folderMenuAllowed = (item: HTMLElement): boolean =>
+    !!item.dataset.path && !!onToggleVault && !!onOpenFolderAsVault && (canBookmarkFolders?.() ?? true);
+  const openFolderContextMenu = (item: HTMLElement, x: number, y: number): void => {
+    if (!folderMenuAllowed(item)) return;
+    openContextMenu({ x, y, items: folderRowMenuEntries(item.dataset.path!, onOpenFolderAsVault), returnFocusTo: item });
+  };
+
   tree.addEventListener("contextmenu", (e) => {
-    const item = (e.target as HTMLElement).closest(".explorer-file") as HTMLElement | null;
+    const item = (e.target as HTMLElement).closest(".explorer-file, .explorer-dir") as HTMLElement | null;
     if (!item) return;
+    if (item.classList.contains("explorer-dir") && !folderMenuAllowed(item)) return;
     e.preventDefault();
     focusItem(item);
-    openRowContextMenu(item, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
+    const { clientX, clientY } = e as MouseEvent;
+    if (item.classList.contains("explorer-file")) openRowContextMenu(item, clientX, clientY);
+    else openFolderContextMenu(item, clientX, clientY);
   });
 
   tree.addEventListener("click", (e) => {
@@ -1341,9 +1359,11 @@ export function createExplorerPanel({
         // press there is silently ignored by openRowContextMenu's guard).
         if (e.key === "F10" && !e.shiftKey) break;
         e.preventDefault();
-        if (item.classList.contains("explorer-file")) {
+        {
           const rect = item.getBoundingClientRect();
-          openRowContextMenu(item, rect.left + rect.width / 2, rect.top + rect.height / 2);
+          const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+          if (item.classList.contains("explorer-file")) openRowContextMenu(item, cx, cy);
+          else if (item.classList.contains("explorer-dir")) openFolderContextMenu(item, cx, cy);
         }
         break;
     }

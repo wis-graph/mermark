@@ -41,6 +41,10 @@ export interface FolderVaultBookmarks {
   isRegistered(rowPath: string): Promise<boolean>;
   /** Command; the returned promise is only a completion signal. */
   toggle(rowPath: string): Promise<void>;
+  /** Finds the vault for this folder row, registering it permanently if it is
+   *  not one yet. Never changes selection or routing — entering is the
+   *  caller's job. Resolves undefined (after reportError) on failure. */
+  resolveOrRegister(rowPath: string): Promise<Vault | undefined>;
 }
 
 export function createFolderVaultBookmarks(deps: FolderVaultBookmarkDeps): FolderVaultBookmarks {
@@ -99,7 +103,36 @@ export function createFolderVaultBookmarks(deps: FolderVaultBookmarkDeps): Folde
     } catch (error) { report(error); }
   };
 
+  const resolveOrRegisterRemote = (browsing: RemoteVault, root: string | null): Vault | undefined => {
+    if (root === null) { reportError("폴더 경로를 볼트로 등록할 수 없습니다"); return undefined; }
+    try {
+      const existing = findRemoteVaultByRoot(store.get().vaults, browsing.host, browsing.remoteVaultId, root);
+      if (existing) return existing;
+      const previousSelectionId = store.get().workspaces[0]?.currentVaultId ?? null;
+      const registered = store.registerRemoteVault(browsing.host, browsing.remoteVaultId, basename(root), root);
+      restoreSelectionAfterBookmark(previousSelectionId);
+      return registered;
+    } catch (error) { report(error); return undefined; }
+  };
+
+  const resolveOrRegisterLocal = async (path: string): Promise<Vault | undefined> => {
+    if (!isLocalAbsolutePath(path)) return undefined; // I2
+    try {
+      const canonical = await canonicalizeLocal(path);
+      const existing = store.get().vaults.find((vault) => vault.rootPath === canonical);
+      if (existing) return existing;
+      const previousSelectionId = store.get().workspaces[0]?.currentVaultId ?? null;
+      const registered = store.registerCanonicalVault(canonical);
+      restoreSelectionAfterBookmark(previousSelectionId);
+      return registered;
+    } catch (error) { report(error); return undefined; }
+  };
+
   return {
+    async resolveOrRegister(rowPath) {
+      const target = folderBookmarkTargetFor(browsingVault(), rowPath);
+      return target.kind === "remote" ? resolveOrRegisterRemote(target.browsing, target.root) : resolveOrRegisterLocal(target.path);
+    },
     async isRegistered(rowPath) {
       const target = folderBookmarkTargetFor(browsingVault(), rowPath);
       if (target.kind === "remote") {

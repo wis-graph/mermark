@@ -874,6 +874,9 @@ async function boot() {
     // I2: local vs remote is decided by folder-vault-bookmark.ts from the
     // browsing vault's kind; the remote branch cannot reach canonicalize_path.
     onToggleVault: (root) => toggleExplorerVault(root),
+    onOpenFolderAsVault: (root) => {
+      void resolveOrRegisterVault(root).then((vault) => { if (vault) enterVault(vault); });
+    },
     isVaultRegistered: (root) => isVaultRegistered(root),
     isRootLocked: () => isVaultRootLocked(currentVault()),
     // T4 (0.17.1): the explorer's right-click context menu, gated by
@@ -1105,7 +1108,7 @@ async function boot() {
     return normalizePath(resolved);
   };
 
-  const { isRegistered: isVaultRegistered, toggle: toggleExplorerVault } = createFolderVaultBookmarks({
+  const { isRegistered: isVaultRegistered, toggle: toggleExplorerVault, resolveOrRegister: resolveOrRegisterVault } = createFolderVaultBookmarks({
     store: workspaceStore,
     browsingVault: currentVault,
     canonicalizeLocal: canonicalizeVaultPath,
@@ -1113,40 +1116,45 @@ async function boot() {
     reportError: (message) => window.alert(message),
   });
 
+  /** The "enter vault" transaction shared by the workspace sidebar and the
+   *  explorer's folder menu: open its last tab or welcome view, select it in the
+   *  store, route it, and jump the explorer to its root. Command (void). */
+  const enterVault = (vault: Vault): void => {
+    const selectedVault = workspaceStore.getVault(vault.vaultId) ?? vault;
+    const previousVaultId = currentVault()?.vaultId;
+    const selection = selectVaultView(vaultTabs.get(selectedVault.vaultId));
+    if (selection.kind === "document") {
+      // Entering a vault by name always means "open the explorer on this
+      // vault" (team-lead diagnosis, 2026-08-17) — jumpToRoot lives INSIDE
+      // commitSelection, not bolted on beside it, so both call sites below
+      // (the async open-a-different-doc path via onCommit, and the
+      // synchronous same-doc reclick path) get it exactly once. Placed
+      // AFTER routedVault is reassigned so jumpToRoot's own isRootLocked
+      // check (explorer-panel.ts) reads the NEW vault, not the one being
+      // left — a locked (permanent) vault would otherwise compare its OLD
+      // root against the new target and silently refuse to move.
+      const commitSelection = (): void => {
+        workspaceStore.selectVault(selectedVault.vaultId);
+        setRoutedVault(selectedVault);
+        jumpExplorerToVaultRoot(selectedVault);
+      };
+      if (previousVaultId !== selectedVault.vaultId || selection.tab.path !== normalizePath(session.currentFile)) openDocumentSafely(selection.tab.path, commitSelection, selectedVault);
+      else commitSelection();
+    } else {
+      void session.enterVaultWelcome({
+        onCommit: () => {
+          workspaceStore.selectVault(selectedVault.vaultId);
+          setRoutedVault(selectedVault);
+        },
+        onRendered: () => jumpExplorerToVaultRoot(selectedVault),
+      });
+    }
+  };
+
   const workspaceSidebar = createWorkspaceSidebar({
     store: workspaceStore,
     onOpen: () => closeOtherSidebarPanels("workspace"),
-    onSelectVault: (vault) => {
-      const selectedVault = workspaceStore.getVault(vault.vaultId) ?? vault;
-      const previousVaultId = currentVault()?.vaultId;
-      const selection = selectVaultView(vaultTabs.get(selectedVault.vaultId));
-      if (selection.kind === "document") {
-        // Entering a vault by name always means "open the explorer on this
-        // vault" (team-lead diagnosis, 2026-08-17) — jumpToRoot lives INSIDE
-        // commitSelection, not bolted on beside it, so both call sites below
-        // (the async open-a-different-doc path via onCommit, and the
-        // synchronous same-doc reclick path) get it exactly once. Placed
-        // AFTER routedVault is reassigned so jumpToRoot's own isRootLocked
-        // check (explorer-panel.ts) reads the NEW vault, not the one being
-        // left — a locked (permanent) vault would otherwise compare its OLD
-        // root against the new target and silently refuse to move.
-        const commitSelection = (): void => {
-          workspaceStore.selectVault(selectedVault.vaultId);
-          setRoutedVault(selectedVault);
-          jumpExplorerToVaultRoot(selectedVault);
-        };
-        if (previousVaultId !== selectedVault.vaultId || selection.tab.path !== normalizePath(session.currentFile)) openDocumentSafely(selection.tab.path, commitSelection, selectedVault);
-        else commitSelection();
-      } else {
-        void session.enterVaultWelcome({
-          onCommit: () => {
-            workspaceStore.selectVault(selectedVault.vaultId);
-            setRoutedVault(selectedVault);
-          },
-          onRendered: () => jumpExplorerToVaultRoot(selectedVault),
-        });
-      }
-    },
+    onSelectVault: enterVault,
     openDocumentCount: (vaultId) => vaultTabs.get(vaultId).tabs.length,
   });
   // 탐색기 보기(트리 | 열린 파일)의 렌더 sink — 진실 원천은 explorerViewSetting.

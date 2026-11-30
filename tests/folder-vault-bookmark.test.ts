@@ -153,3 +153,51 @@ describe("local branch (behaviour preserved)", () => {
     expect(reportError).toHaveBeenCalledWith("nope");
   });
 });
+
+describe("resolveOrRegister", () => {
+  const localStore = () => {
+    const store = new WorkspaceStore();
+    return { store, browsing: store.getGlobalVault() };
+  };
+
+  it("local: returns the existing vault without registering", async () => {
+    const t = setup(() => localStore().browsing);
+    const existing = t.store.registerCanonicalVault("/Users/me/notes/deep");
+    t.store.selectVault(GLOBAL_VAULT_ID);
+    const count = t.store.get().vaults.length;
+    expect(await t.resolveOrRegister("/Users/me/notes/deep")).toEqual(existing);
+    expect(t.store.get().vaults).toHaveLength(count);
+  });
+
+  it("local: registers a new vault and keeps the previous selection", async () => {
+    const t = setup(() => new WorkspaceStore().getGlobalVault());
+    t.store.selectVault(GLOBAL_VAULT_ID);
+    const v = await t.resolveOrRegister("/Users/me/notes/deep");
+    expect(v?.rootPath).toBe("/Users/me/notes/deep");
+    expect(t.store.get().vaults.some((x) => x.vaultId === v?.vaultId)).toBe(true);
+    expect(t.store.get().workspaces[0]?.currentVaultId).toBe(GLOBAL_VAULT_ID);
+    expect(t.setRoutedVault).not.toHaveBeenCalled();
+  });
+
+  it("local: a non-absolute path yields undefined and never canonicalizes", async () => {
+    const t = setup(() => new WorkspaceStore().getGlobalVault());
+    expect(await t.resolveOrRegister("notes/deep")).toBeUndefined();
+    expect(t.canonicalizeLocal).not.toHaveBeenCalled();
+  });
+
+  it("remote: registers with the right root, keeps selection, no canonicalize; second call reuses", async () => {
+    const t = setup(remoteRoot);
+    const v = await t.resolveOrRegister("notes/deep");
+    expect(v).toMatchObject({ persistenceKind: "remote", host: "h", remoteVaultId: "rv", explorerRoot: "notes/deep", displayName: "deep" });
+    expect(t.canonicalizeLocal).not.toHaveBeenCalled();
+    expect(t.store.get().workspaces[0]?.currentVaultId).toBe(t.browsing.vaultId);
+    expect((await t.resolveOrRegister("notes/deep"))?.vaultId).toBe(v?.vaultId);
+    expect(t.store.get().vaults).toHaveLength(2);
+  });
+
+  it("remote: null root reports an error", async () => {
+    const t = setup(remoteRoot);
+    expect(await t.resolveOrRegister("a/../b")).toBeUndefined();
+    expect(t.reportError).toHaveBeenCalledTimes(1);
+  });
+});

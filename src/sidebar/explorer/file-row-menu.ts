@@ -30,3 +30,8 @@ export function fileRowMenuEntries({ absPath, openWithActions, disabledReason, h
     item("경로 복사", () => handlers.onCopyPath?.(absPath)),
   ];
 }
+
+/** The folder-row context menu: a single "볼트로 열기". Pure query. */
+export function folderRowMenuEntries(root: string, onOpenFolderAsVault: ((root: string) => void) | undefined): ContextMenuEntry[] {
+  return [{ label: "볼트로 열기", onSelect: () => onOpenFolderAsVault?.(root) }];
+}
